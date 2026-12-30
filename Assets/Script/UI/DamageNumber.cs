@@ -7,6 +7,7 @@ using UnityEngine;
 /// 不用每次 Instantiate —— 由 DamageNumberSpawner 从场景里的模板提前复制好一批循环使用。
 /// 字体 / 字号 / 描边等外观全部在场景里的模板对象上设置，脚本不会覆盖。
 /// </summary>
+[DefaultExecutionOrder(100)]
 [DisallowMultipleComponent]
 public class DamageNumber : MonoBehaviour
 {
@@ -25,83 +26,86 @@ public class DamageNumber : MonoBehaviour
     public float scaleMultiplier = 1f;  // 整体大小（1 = 用模板本来的大小）
     public bool faceCamera = true;
 
-    private DamageNumberSpawner owner;
+    private Vector3 hitPoint;
     private Vector3 startPos;
     private float life;
-    private float baseScale = 1f;
+    private Vector3 baseScale;
+    private Camera viewCamera;
 
     public bool IsPlaying { get; private set; }
 
-    void Awake()
+    public void Init()
     {
-        if (label == null) label = GetComponent<TMP_Text>();
+        // 模板处于失活状态，首次 Play 前不会执行 Awake。
         if (label == null) label = GetComponentInChildren<TMP_Text>(true);
-        baseScale = transform.localScale.x;
-        if (baseScale <= 0f) baseScale = 1f;
+        baseScale = transform.localScale;
     }
 
-    public void Init(DamageNumberSpawner ownerSpawner)
-    {
-        owner = ownerSpawner;
-    }
-
-    /// <summary>播放一次伤害数字</summary>
-    public void Play(float damage, Vector3 worldPosition, Camera cam)
+    public void Play(float damage, Vector3 worldPosition, Vector3 offset, Camera cam)
     {
         if (label == null) return;
-
-        startPos = worldPosition;
+        hitPoint = worldPosition;
+        startPos = worldPosition + offset;
         if (spreadRadius > 0f)
         {
             Vector2 r = Random.insideUnitCircle * spreadRadius;
             startPos += new Vector3(r.x, 0f, r.y);
         }
 
-        transform.position = startPos;
-        transform.localScale = Vector3.one * (baseScale * Mathf.Max(0.01f, scaleMultiplier));
-
-        label.text = Mathf.RoundToInt(damage).ToString();
-        // ⚠ 不要用 label.alpha 做淡出：TMP 的 alpha 会重建顶点色，
-        //    把下面做的渐变色覆盖掉（表现就是数字变成纯白）。
-        ApplyGradient(label, colorTopLeft, colorBottomRight, 1f);
-
-        if (faceCamera && cam != null)
-            transform.rotation = Quaternion.LookRotation(transform.position - cam.transform.position);
-
+        viewCamera = cam;
         life = 0f;
         IsPlaying = true;
         gameObject.SetActive(true);
+        label.text = Mathf.RoundToInt(damage).ToString();
+        DrawFrame(0f);
     }
 
-    void Update()
+    void LateUpdate()
     {
         if (!IsPlaying) return;
-
         life += Time.deltaTime;
-        float t = Mathf.Clamp01(life / duration);
+        if (life >= duration)
+        {
+            Release();
+            return;
+        }
+        DrawFrame(life / duration);
+    }
 
-        // 上飘
-        transform.position = startPos + Vector3.up * (riseDistance * t);
+    private void DrawFrame(float t)
+    {
+        Vector3 pos = startPos + Vector3.up * (riseDistance * t);
+        float scale = Mathf.Max(0.01f, scaleMultiplier);
+        if (viewCamera == null || !viewCamera.isActiveAndEnabled) viewCamera = Camera.main;
+        if (faceCamera && viewCamera != null)
+        {
+            transform.rotation = viewCamera.transform.rotation;
+            Vector3 screen = viewCamera.WorldToViewportPoint(pos);
+            if (screen.z > viewCamera.nearClipPlane)
+            {
+                // 仅限制画面内命中点的上飘高度，转身后不让数字粘在屏幕边缘。
+                if (screen.y > 0.94f && viewCamera.WorldToViewportPoint(hitPoint).y <= 1f)
+                {
+                    screen.y = 0.94f;
+                    pos = viewCamera.ViewportToWorldPoint(screen);
+                }
+                // 以视野内 7 米的垂直跨度为基准，滚轮缩放不改变飘字的屏幕尺寸。
+                float halfHeight = viewCamera.orthographic ? viewCamera.orthographicSize
+                    : screen.z * Mathf.Tan(viewCamera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+                scale *= halfHeight / 3.5f;
+            }
+        }
 
-        // 出现时弹一下，然后略微收缩
+        transform.position = pos;
         float punch = 1f + (punchScale - 1f) * Mathf.Exp(-8f * t);
-        float shrink = Mathf.Lerp(1f, 0.85f, t);
-        transform.localScale = Vector3.one * (baseScale * Mathf.Max(0.01f, scaleMultiplier) * punch * shrink);
-
-        // 淡出：重新写一遍顶点色（渐变 + 透明度一起），这样渐变不会被覆盖
-        ApplyGradient(label, colorTopLeft, colorBottomRight, 1f - Mathf.Pow(t, 3f));
-
-        if (faceCamera && Camera.main != null)
-            transform.rotation = Quaternion.LookRotation(transform.position - Camera.main.transform.position);
-
-        if (t >= 1f) Release();
+        transform.localScale = baseScale * (scale * punch * Mathf.Lerp(1f, 0.85f, t));
+        ApplyGradient(label, colorTopLeft, colorBottomRight, 1f - t * t * t);
     }
 
     private void Release()
     {
         IsPlaying = false;
         gameObject.SetActive(false);
-        if (owner != null) owner.Release(this);
     }
 
     /// <summary>给文字逐顶点上色：左上角深红 → 右下角纯白；alphaMultiplier 用来整体淡出</summary>

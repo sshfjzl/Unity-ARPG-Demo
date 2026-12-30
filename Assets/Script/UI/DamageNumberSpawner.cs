@@ -72,7 +72,7 @@ public class DamageNumberSpawner : MonoBehaviour
         {
             DamageNumber n = Instantiate(template, transform);
             n.name = "DamageNumber_" + i;
-            n.Init(this);
+            n.Init();
             n.gameObject.SetActive(false);
             pool.Add(n);
         }
@@ -111,12 +111,7 @@ public class DamageNumberSpawner : MonoBehaviour
         n.scaleMultiplier = numberScale;
         n.faceCamera = faceCamera;
 
-        n.Play(damage, worldPosition + worldOffset, Camera.main);
-    }
-
-    /// <summary>数字播完后由 DamageNumber 回调（对象直接失活，不需要额外处理）</summary>
-    public void Release(DamageNumber number)
-    {
+        n.Play(damage, worldPosition, worldOffset, Camera.main);
     }
 
     /// <summary>便捷调用（敌人受击时用）</summary>
